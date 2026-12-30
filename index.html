@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#7b3f8c">
+<title>Luna period tracker</title>
+<meta name="claude:search" content="A private period tracker with cycle predictions, a calendar, a daily symptom and mood log, and an AI assistant for cycle questions. Soft plum design with a cycle ring.">
+<link href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f6f2fa;--card:#fff;--ink:#2d1b3d;--mute:#6d5d7c;--line:#e3d9ec;--plum:#7b3f8c;--on:#fff;--period:#c9366b;--fertile:#1f8a7e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#1b1224;--card:#271b33;--ink:#f1e9f7;--mute:#b5a5c4;--line:#3e2f4d;--plum:#c58ad6;--on:#1b1224;--period:#f06a98;--fertile:#4fc4b5}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#1b1224;--card:#271b33;--ink:#f1e9f7;--mute:#b5a5c4;--line:#3e2f4d;--plum:#c58ad6;--on:#1b1224;--period:#f06a98;--fertile:#4fc4b5}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1rem}
+h1,h2{font-family:"Young Serif",Georgia,serif;font-weight:400;margin:0 0 .6rem}
+section{background:var(--card);border-radius:18px;padding:1rem;margin-bottom:.8rem}
+#ring{width:14rem;height:14rem;border-radius:50%;margin:.5rem auto;display:grid;place-items:center}
+#ring div{width:11.5rem;height:11.5rem;border-radius:50%;background:var(--card);display:grid;place-content:center;text-align:center;padding:.5rem}
+#ring b{font:2.6rem "Young Serif",Georgia,serif}
+button,input,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.55rem .8rem}
+button{cursor:pointer}
+button.main,button[aria-pressed=true]{background:var(--plum);border-color:var(--plum);color:var(--on)}
+.row{display:flex;flex-wrap:wrap;gap:.45rem;margin:.5rem 0;align-items:center}
+.row input[type=text]{flex:1;min-width:0}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal span{padding:.35rem 0;border-radius:10px;border:2px solid transparent}
+.cal .p{background:var(--period);color:var(--on)}
+.cal .q{border:2px dashed var(--period)}
+.cal .f{border-color:var(--fertile)}
+.cal .o{background:var(--fertile);color:var(--on)}
+.cal .t{font-weight:600;text-decoration:underline}
+small,.mute{color:var(--mute)}
+#chat p{white-space:pre-wrap;margin:.4rem 0;padding:.5rem .7rem;border-radius:12px;background:var(--bg)}
+#chat p.me{margin-left:2rem;border:1px solid var(--line)}
+</style>
+</head>
+<body>
+<main>
+<h1>Luna</h1>
+<section style="text-align:center">
+<div id="ring"><div><b id="big">–</b><span id="sub">Log your first period</span></div></div>
+<p id="chance" style="font-weight:600;margin:.4rem 0"></p>
+<p id="phase" class="mute"></p>
+</section>
+
+<section>
+<h2>Log your period</h2>
+<div class="row"><input type="date" id="date" aria-label="Date"><button class="main" id="start">Started</button><button id="end">Ended</button></div>
+<small id="msg" role="status"></small>
+<div id="history"></div>
+</section>
+
+<section>
+<div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month" style="margin:0"></h2><button id="next" aria-label="Next month">›</button></div>
+<div class="cal" id="cal"></div>
+<small>Filled: period. Dashed: predicted period. Solid green: estimated ovulation. Green outline: fertile days. Don’t rely on these estimates to prevent pregnancy.</small>
+</section>
+
+<section>
+<h2>How is today?</h2>
+<div class="row" id="chips"></div>
+<div class="row"><input type="text" id="note" placeholder="Add a note" aria-label="Note"></div>
+</section>
+
+<section id="ai" hidden>
+<h2>Ask Luna</h2>
+<small>Offline answers to common questions. Luna is not a doctor.</small>
+<div id="chat" aria-live="polite"></div>
+<div class="row"><input type="text" id="q" placeholder="Why do I get cramps?" aria-label="Question"><button class="main" id="ask">Ask</button></div>
+</section>
+<p><small>Your log is saved only in this browser.</small> <button id="wipe">Delete my data</button></p>
+</main>
+<script>
+const $=id=>document.getElementById(id),KEY='luna';
+let data={periods:[],days:{}};
+try{data=Object.assign(data,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){$('msg').textContent='Could not save in this browser.'}};
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const day=s=>new Date(s+'T12:00');
+const add=(s,n)=>{const d=day(s);d.setDate(d.getDate()+n);return iso(d)};
+const diff=(a,b)=>Math.round((day(b)-day(a))/864e5);
+const nice=s=>day(s).toLocaleDateString(undefined,{day:'numeric',month:'short'});
+const today=iso(new Date());
+let view=new Date(new Date().getFullYear(),new Date().getMonth(),1);
+const avg=(a,d)=>a.length?Math.round(a.reduce((x,y)=>x+y)/a.length):d;
+function stats(){
+  const p=data.periods;
+  const cycle=avg(p.slice(1).map((x,i)=>diff(p[i].start,x.start)).filter(n=>n>=15&&n<=60).slice(-6),28);
+  const len=avg(p.filter(x=>x.end).map(x=>diff(x.start,x.end)+1).slice(-6),5);
+  const last=p[p.length-1];
+  return{cycle,len,last,next:last&&add(last.start,cycle)};
+}
+function kind(s){
+  const {cycle,len,last}=stats();
+  if(data.periods.some(x=>s>=x.start&&s<=(x.end||add(x.start,len-1))))return'p';
+  if(!last||s<=last.start)return'';
+  const n=diff(last.start,s),c=n%cycle;
+  if(n>=cycle&&c<len)return'q';
+  const ov=cycle-14;
+  return c===ov?'o':c>=ov-5&&c<=ov+1?'f':'';
+}
+function render(){
+  const {cycle,len,last,next}=stats();
+  if(last){
+    const left=diff(today,next),n=Math.max(0,diff(last.start,today));
+    const onPeriod=kind(today)==='p';
+    $('big').textContent=onPeriod?'Day '+(n+1):Math.abs(left);
+    $('sub').textContent=onPeriod?'of your period':left>=0?'days to next period':'days late';
+    const phase=onPeriod?'Menstrual phase: rest, warmth and iron-rich food can help.':left<0?'Late periods happen. If pregnancy is possible, take a test.':n<cycle-19?'Follicular phase: energy often picks up.':n<=cycle-13?'Around ovulation: fertile days.':'Luteal phase: be gentle with yourself; PMS can show up.';
+    $('phase').textContent=phase+' Next: '+nice(next)+'. Average cycle: '+cycle+' days.';
+    const d=n-(cycle-14);
+    $('chance').textContent=left<0?'Pregnancy chance: can’t estimate while your period is late':'Pregnancy chance today (unprotected sex): '+(d>=-2&&d<=0?'HIGH':d>=-5&&d<=1?'MEDIUM':'LOW, but never zero');
+    if(left>=0)$('phase').textContent+=' Estimated ovulation: '+nice(add(next,-14))+'. Fertile days: '+nice(add(next,-19))+' to '+nice(add(next,-13))+'.';
+    const pct=Math.min(100,n/cycle*100),a=len/cycle*100;
+    $('ring').style.background=`conic-gradient(var(--period) 0 ${Math.min(a,pct)}%,var(--plum) 0 ${pct}%,var(--line) 0)`;
+  }else{
+    $('big').textContent='–';$('sub').textContent='Log your first period';$('phase').textContent='';
+    $('ring').style.background='var(--line)';$('chance').textContent='';
+  }
+  const y=view.getFullYear(),m=view.getMonth();
+  $('month').textContent=view.toLocaleDateString(undefined,{month:'long',year:'numeric'});
+  const cells=['S','M','T','W','T','F','S'].map(x=>`<small>${x}</small>`);
+  for(let i=0;i<view.getDay();i++)cells.push('<i></i>');
+  for(let d=1;d<=new Date(y,m+1,0).getDate();d++){const s=iso(new Date(y,m,d));cells.push(`<span class="${kind(s)}${s===today?' t':''}">${d}</span>`)}
+  $('cal').innerHTML=cells.join('');
+  $('history').replaceChildren(...data.periods.slice(-3).reverse().map(x=>{
+    const r=document.createElement('div');r.className='row';
+    r.textContent=nice(x.start)+(x.end?' to '+nice(x.end):'');
+    const b=document.createElement('button');b.textContent='Remove';
+    b.onclick=()=>{data.periods=data.periods.filter(p=>p!==x);save();render()};
+    r.append(b);return r}));
+  const log=data.days[today]||{tags:[],note:''};
+  $('chips').replaceChildren(...['Cramps','Headache','Bloating','Tired','Acne','Happy','Sad','Irritable','Heavy flow','Light flow'].map(t=>{
+    const b=document.createElement('button');b.textContent=t;b.setAttribute('aria-pressed',log.tags.includes(t));
+    b.onclick=()=>{log.tags=log.tags.includes(t)?log.tags.filter(x=>x!==t):[...log.tags,t];data.days[today]=log;save();render()};
+    return b}));
+  $('note').value=log.note;
+}
+$('date').value=today;$('date').max=today;
+$('start').onclick=()=>{const s=$('date').value;if(!s||s>today){$('msg').textContent='Pick today or an earlier date.';return}
+  if(data.periods.some(p=>Math.abs(diff(p.start,s))<10)){$('msg').textContent='A period is already logged near that date.';return}
+  data.periods.push({start:s});data.periods.sort((a,b)=>a.start.localeCompare(b.start));$('msg').textContent='Period start saved.';save();render()};
+$('end').onclick=()=>{const s=$('date').value,p=[...data.periods].reverse().find(p=>p.start<=s);
+  if(!p||s>today||diff(p.start,s)>14){$('msg').textContent='Log a start date within 14 days before this first.';return}
+  p.end=s;$('msg').textContent='Period end saved.';save();render()};
+$('prev').onclick=()=>{view.setMonth(view.getMonth()-1);render()};
+$('next').onclick=()=>{view.setMonth(view.getMonth()+1);render()};
+$('note').onchange=e=>{const log=data.days[today]||{tags:[]};log.note=e.target.value;data.days[today]=log;save()};
+let armed=false;
+$('wipe').onclick=e=>{if(!armed){armed=true;e.target.textContent='Tap again to delete everything';return}
+  data={periods:[],days:{}};save();armed=false;e.target.textContent='Delete my data';render()};
+render();
+const FAQ=[
+[/cramp|pain/i,'Cramps come from the womb tightening. Heat, gentle movement and a pharmacist-advised painkiller can help. See a clinician if pain is severe or stops your day.'],
+[/late|miss/i,'Stress, illness, weight change or pregnancy can delay a period. If pregnancy is possible, take a test. See a clinician after 3 missed months.'],
+[/ovulat|fertil|pregnan/i,'Chance is highest in the 2 days before ovulation and on the day itself. These dates are estimates, so use protection if you are avoiding pregnancy. After unprotected sex, ask a pharmacist about emergency contraception as soon as possible.'],
+[/heavy|bleed/i,'Get urgent care if you soak a pad or tampon every hour for 2 or more hours, feel faint, or bleed while pregnant.'],
+[/pms|mood|sad|tired/i,'PMS can bring low mood and tiredness before a period. Sleep, food and movement help. Talk to a clinician if it disrupts your life.']];
+$('ai').hidden=false;
+const answer=()=>{const q=$('q').value.trim();if(!q)return;
+  const hit=FAQ.find(f=>f[0].test(q));
+  for(const [t,c] of [[q,'me'],[hit?hit[1]:'I only know about cramps, late periods, ovulation, heavy bleeding and PMS while offline.','']]){const p=document.createElement('p');p.textContent=t;p.className=c;$('chat').append(p)}
+  $('q').value=''};
+$('ask').onclick=answer;
+$('q').onkeydown=e=>{if(e.key==='Enter')answer()};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
